@@ -4,13 +4,18 @@ A small browser extension that makes GitHub stacked pull requests easy to spot i
 
 On any `/pulls` list (for example **Authored by me**), pull requests that belong to a stack are:
 
-- **Color-coded** per stack, with a colored rail and tinted background on each row.
-- **Grouped** under a header with the stack number, size, base branch, a `#PR → #PR → #PR` chain (with open, draft and merged state dots) and an **Open stack** button.
-- **Badged** with their position in the stack (`1/3`, `2/3`, ...), which links to the stack view.
+- **Color-coded** per stack, with a thin colored rail and a light tint on each row. Colors come from GitHub's own palette, so they follow your light or dark theme.
+- **Grouped** under a header with the stack number, how many of its PRs are in the list and the base branch. The stack number links to the stack view.
+- **Collapsible**: click a stack header (or its chevron) to fold the stack away. Each stack remembers whether it is open or closed across reloads.
 
-A **Group stacks** checkbox above the list turns grouping off. PRs then keep GitHub's original order and only get the rail and badge. The choice is remembered.
+Two checkboxes sit above the list, and both choices are remembered:
 
-It also works on the **Closed** tab, so merged stacks are recognised too, and it follows your light or dark GitHub theme.
+- **Group stacks** turns grouping off. PRs then keep GitHub's original order and only get the rail and tint.
+- **Stacks on top** moves every stack above the PRs that are not in a stack. It is shown only while grouping is on.
+
+The extension adds nothing GitHub already shows: PR state and the `1/3` stack position stay in GitHub's own columns.
+
+It also works on the **Closed** tab, so merged stacks are recognised too.
 
 ## Screenshots
 
@@ -26,7 +31,7 @@ The Closed tab, where merged stacks are recognised too:
 
 ![Closed tab with merged stacks](docs/screenshots/closed-tab.png)
 
-_Screenshots were taken on a real PR list. PR titles were replaced with placeholder text. The extension's own UI is unchanged. GitHub's built-in `1/3` stack column is visible on wide screens; the extension adds the color coding, grouping and one-click **Open stack**._
+_Screenshots were taken with v1.0.0 on a real PR list, with PR titles replaced by placeholder text. v1.1.0 drops the PR chain, position badge and **Open stack** button shown there, and adds collapsible headers and **Stacks on top**._
 
 ## Install
 
@@ -49,7 +54,7 @@ GitHub already exposes stack data as JSON:
 - `/{owner}/{repo}/stacks` lists a repository's stacks (`?state=completed` for merged ones).
 - `/{owner}/{repo}/stack/{number}` returns the ordered member PRs of one stack.
 
-The content script fetches these with your existing GitHub session, matches PRs in the list by number, and decorates the rows. Nothing is sent anywhere else, no tokens are used, and the only permission requested is `storage` (to remember the grouping toggle). Results are cached for 60 seconds per repository.
+The content script fetches these with your existing GitHub session, matches PRs in the list by number, and decorates the rows. Nothing is sent anywhere else, no tokens are used, and the only permission requested is `storage` (to remember the toggles and which stacks are collapsed). Results are cached for 60 seconds per repository.
 
 These are GitHub's internal page endpoints, not a public API, so they may change. If the extension stops working after a GitHub UI update, please open an issue.
 

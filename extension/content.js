@@ -9,11 +9,20 @@
   const CACHE_TTL_MS = 60_000;
   const MAX_STACK_PAGES = 5;
   const FETCH_CONCURRENCY = 6;
-  const PALETTE = ['#a371f7', '#388bfd', '#f0883e', '#db61a2', '#3fb9a6', '#d4a72c'];
+  const PALETTE = [
+    'var(--display-purple-fgColor, #a371f7)',
+    'var(--display-blue-fgColor, #388bfd)',
+    'var(--display-orange-fgColor, #f0883e)',
+    'var(--display-pink-fgColor, #db61a2)',
+    'var(--display-teal-fgColor, #3fb9a6)',
+    'var(--display-yellow-fgColor, #d4a72c)',
+  ];
+  const CHEVRON =
+    '<svg class="ghs-chevron-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"></path></svg>';
   const STACK_ICON =
     '<svg class="ghs-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M7.122.392a1.75 1.75 0 0 1 1.756 0l5.003 2.902c.83.481.83 1.68 0 2.162L8.878 8.358a1.75 1.75 0 0 1-1.756 0L2.119 5.456a1.251 1.251 0 0 1 0-2.162ZM8.125 1.69a.248.248 0 0 0-.25 0l-4.63 2.685 4.63 2.685a.248.248 0 0 0 .25 0l4.63-2.685ZM1.601 7.789a.75.75 0 0 1 1.025-.273l5.249 3.044a.248.248 0 0 0 .25 0l5.249-3.044a.75.75 0 0 1 .752 1.298l-5.248 3.044a1.75 1.75 0 0 1-1.756 0L1.874 8.814A.75.75 0 0 1 1.6 7.789Zm0 3.5a.75.75 0 0 1 1.025-.273l5.249 3.044a.248.248 0 0 0 .25 0l5.249-3.044a.75.75 0 0 1 .752 1.298l-5.248 3.044a1.75 1.75 0 0 1-1.756 0l-5.248-3.044a.75.75 0 0 1-.273-1.025Z"></path></svg>';
 
-  const settings = { group: true };
+  const settings = { group: true, stacksFirst: false, collapsed: new Set() };
   const cache = { open: new Map(), completed: new Map() };
   let scheduled = 0;
   let observer = null;
@@ -76,17 +85,8 @@
         url: stack.url,
         base: stack.baseRefName,
         size: stack.size,
-        merged: stack.mergedCount || 0,
         color: PALETTE[ranked.indexOf(number) % PALETTE.length],
-        members: pullRequests
-          .map((pr) => ({
-            number: pr.number,
-            position: pr.stackPosition,
-            title: pr.title,
-            url: pr.permalink,
-            state: pr.displayState.replace('REPO_PULL_REQUEST_DISPLAY_STATE_', '').toLowerCase(),
-          }))
-          .sort((a, b) => a.position - b.position),
+        members: pullRequests.map((pr) => ({ number: pr.number, position: pr.stackPosition })),
       };
       info.members.forEach((member) => byPr.set(member.number, { stack: info, member }));
     });
@@ -159,46 +159,42 @@
 
   function undecorateRow(li) {
     if (!li.classList.contains('ghs-row')) return;
-    li.classList.remove('ghs-row', 'ghs-first', 'ghs-last');
+    li.classList.remove('ghs-row', 'ghs-hidden');
     li.removeAttribute('data-ghs-stack');
     li.style.removeProperty('--ghs-color');
     setOrder(li, null);
-    li.querySelector('.ghs-badge')?.remove();
-    li.querySelector(TITLE_CONTAINER_SELECTOR)?.classList.remove('ghs-title');
   }
 
-  function decorateRow(row, first, last) {
+  function decorateRow(row, hidden) {
     const { li, hit } = row;
-    const { stack, member } = hit;
     li.classList.add('ghs-row');
-    li.classList.toggle('ghs-first', first);
-    li.classList.toggle('ghs-last', last);
-    setAttr(li, 'data-ghs-stack', stack.key);
-    setVar(li, '--ghs-color', stack.color);
+    li.classList.toggle('ghs-hidden', hidden);
+    setAttr(li, 'data-ghs-stack', hit.stack.key);
+    setVar(li, '--ghs-color', hit.stack.color);
+  }
 
-    const container = li.querySelector(TITLE_CONTAINER_SELECTOR);
-    if (!container) return;
-    container.classList.add('ghs-title');
-
-    let badge = container.querySelector(':scope > .ghs-badge');
-    if (!badge) {
-      badge = el('a', 'ghs-badge');
-      badge.insertAdjacentHTML('afterbegin', STACK_ICON);
-      badge.append(el('span', 'ghs-badge-pos'));
-      const heading = container.querySelector(':scope > h3');
-      if (heading) heading.after(badge);
-      else container.append(badge);
+  function saveCollapsed() {
+    try {
+      chrome.storage.local.set({ collapsed: [...settings.collapsed] });
+    } catch (err) {
+      console.debug('[PR Stacks] could not persist collapsed stacks', err);
     }
-    setAttr(badge, 'href', stack.url);
-    setAttr(
-      badge,
-      'title',
-      `Stack #${stack.number}: PR ${member.position} of ${stack.size}, targeting ${stack.base}. Click to open the stack.`,
-    );
-    setAttr(badge, 'aria-label', `Open stack #${stack.number}, pull request ${member.position} of ${stack.size}`);
-    const pos = badge.querySelector('.ghs-badge-pos');
-    const text = `${member.position}/${stack.size}`;
-    if (pos.textContent !== text) pos.textContent = text;
+  }
+
+  function toggleCollapsed(key) {
+    if (settings.collapsed.has(key)) settings.collapsed.delete(key);
+    else settings.collapsed.add(key);
+    saveCollapsed();
+    schedule();
+  }
+
+  function syncHeader(header, key, count) {
+    const collapsed = settings.collapsed.has(key);
+    header.classList.toggle('ghs-collapsed', collapsed);
+    setAttr(header.querySelector('.ghs-chevron'), 'aria-expanded', String(!collapsed));
+    const meta = header.querySelector('.ghs-header-meta');
+    const text = `${count} ${count === 1 ? 'PR' : 'PRs'} → ${header.dataset.ghsBase}`;
+    if (meta.textContent !== text) meta.textContent = text;
   }
 
   function buildHeader(group) {
@@ -206,40 +202,27 @@
     const li = el('li', 'ghs-header');
     li.dataset.ghsOwn = '1';
     li.dataset.ghsHeader = stack.key;
+    li.dataset.ghsBase = stack.base;
     li.style.setProperty('--ghs-color', stack.color);
+
+    const chevron = el('button', 'ghs-chevron');
+    chevron.type = 'button';
+    chevron.setAttribute('aria-label', `Toggle stack #${stack.number}`);
+    chevron.insertAdjacentHTML('afterbegin', CHEVRON);
+    li.append(chevron);
 
     const title = el('a', 'ghs-header-title');
     title.insertAdjacentHTML('afterbegin', STACK_ICON);
     title.append(el('span', null, `Stack #${stack.number}`));
     title.href = stack.url;
     title.title = `Open stack #${stack.number}`;
-    li.append(title);
+    li.append(title, el('span', 'ghs-header-meta'));
 
-    const mergedText = stack.merged ? ` · ${stack.merged}/${stack.size} merged` : '';
-    li.append(el('span', 'ghs-header-meta', `${stack.size} PRs → ${stack.base}${mergedText}`));
-
-    const chain = el('span', 'ghs-chain');
-    const inList = new Set(group.rows.map((r) => r.number));
-    stack.members.forEach((member, i) => {
-      if (i > 0) chain.append(el('span', 'ghs-arrow', '→'));
-      const pill = el('a', `ghs-pill ghs-state-${member.state}${inList.has(member.number) ? '' : ' ghs-elsewhere'}`);
-      pill.href = member.url;
-      pill.title = `#${member.number} · ${member.state} · ${member.title}`;
-      pill.append(el('span', 'ghs-dot'), el('span', null, `#${member.number}`));
-      chain.append(pill);
+    li.addEventListener('click', (event) => {
+      if (event.target.closest('a')) return;
+      toggleCollapsed(stack.key);
     });
-    li.append(chain);
-
-    const open = el('a', 'ghs-open', 'Open stack');
-    open.href = stack.url;
-    li.append(open);
     return li;
-  }
-
-  function headerSignature(group) {
-    return `${group.stack.members.map((m) => `${m.number}:${m.state}`).join(',')}|${group.rows
-      .map((r) => r.number)
-      .join(',')}`;
   }
 
   function buildToolbar() {
@@ -248,21 +231,28 @@
     const summary = el('span', 'ghs-toolbar-summary');
     summary.insertAdjacentHTML('afterbegin', STACK_ICON);
     summary.append(el('span', 'ghs-toolbar-text'));
+    const toggles = el('span', 'ghs-toggles');
+    toggles.append(buildToggle('stacksFirst', 'Stacks on top'), buildToggle('group', 'Group stacks'));
+    li.append(summary, toggles);
+    return li;
+  }
+
+  function buildToggle(setting, text) {
     const label = el('label', 'ghs-toggle');
+    label.dataset.ghsSetting = setting;
     const input = el('input');
     input.type = 'checkbox';
     input.addEventListener('change', () => {
-      settings.group = input.checked;
+      settings[setting] = input.checked;
       try {
-        chrome.storage.local.set({ group: settings.group });
+        chrome.storage.local.set({ [setting]: input.checked });
       } catch (err) {
         console.debug('[PR Stacks] could not persist setting', err);
       }
       schedule();
     });
-    label.append(input, el('span', null, 'Group stacks'));
-    li.append(summary, label);
-    return li;
+    label.append(input, el('span', null, text));
+    return label;
   }
 
   function decorateList(ul) {
@@ -292,15 +282,16 @@
     rows.forEach((row) => {
       if (!row.hit) undecorateRow(row.li);
     });
-    groups.forEach((group) => {
-      group.rows.forEach((row, i) => decorateRow(row, i === 0, i === group.rows.length - 1));
+    groups.forEach((group, key) => {
+      const hidden = settings.group && settings.collapsed.has(key);
+      group.rows.forEach((row) => decorateRow(row, hidden));
     });
 
     let toolbar = ul.querySelector(':scope > li.ghs-toolbar');
     const headers = new Map();
     ul.querySelectorAll(':scope > li.ghs-header').forEach((header) => {
       const group = groups.get(header.dataset.ghsHeader);
-      if (!settings.group || !group || header.dataset.ghsSig !== headerSignature(group)) {
+      if (!settings.group || !group) {
         header.remove();
       } else {
         headers.set(header.dataset.ghsHeader, header);
@@ -317,7 +308,6 @@
       groups.forEach((group, key) => {
         if (headers.has(key)) return;
         const header = buildHeader(group);
-        header.dataset.ghsSig = headerSignature(group);
         const firstInDom = group.rows
           .map((r) => r.li)
           .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))[0];
@@ -332,15 +322,23 @@
     const text = `${groups.size} ${groups.size === 1 ? 'stack' : 'stacks'} · ${stackedCount} of ${rows.length} PRs`;
     const textNode = toolbar.querySelector('.ghs-toolbar-text');
     if (textNode.textContent !== text) textNode.textContent = text;
-    const checkbox = toolbar.querySelector('input');
-    if (checkbox.checked !== settings.group) checkbox.checked = settings.group;
+    toolbar.querySelectorAll('label[data-ghs-setting]').forEach((label) => {
+      const checkbox = label.querySelector('input');
+      const value = settings[label.dataset.ghsSetting];
+      if (checkbox.checked !== value) checkbox.checked = value;
+    });
+    toolbar.querySelector('label[data-ghs-setting="stacksFirst"]').hidden = !settings.group;
 
     ul.classList.toggle('ghs-grouped', settings.group);
     setOrder(toolbar, settings.group ? -1 : null);
-    headers.forEach((header, key) => setOrder(header, groups.get(key).anchor * 1000));
+    headers.forEach((header, key) => {
+      const group = groups.get(key);
+      syncHeader(header, key, group.rows.length);
+      setOrder(header, group.anchor * 1000);
+    });
     rows.forEach((row, index) => {
       if (!settings.group) return setOrder(row.li, null);
-      const anchor = row.hit ? groups.get(row.hit.stack.key).anchor : index;
+      const anchor = row.hit ? groups.get(row.hit.stack.key).anchor : index + (settings.stacksFirst ? rows.length : 0);
       setOrder(row.li, anchor * 1000 + (row.hit ? row.hit.member.position : 0) + 1);
     });
   }
@@ -370,8 +368,10 @@
   }
 
   try {
-    chrome.storage.local.get({ group: true }, (stored) => {
+    chrome.storage.local.get({ group: true, stacksFirst: false, collapsed: [] }, (stored) => {
       settings.group = stored.group !== false;
+      settings.stacksFirst = stored.stacksFirst === true;
+      settings.collapsed = new Set(stored.collapsed);
       schedule();
     });
   } catch (err) {
