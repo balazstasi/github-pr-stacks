@@ -6,6 +6,22 @@
   const TITLE_CONTAINER_SELECTOR = '[data-listview-item-title-container]';
   const PR_PATH = /^\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/;
   const PULLS_PATH = /(^|\/)pulls(\/|$)/;
+  const NAV_ITEM_SELECTOR = 'a[data-component="NavList.Item"]';
+  // "Authored by me" in the sidebar: /pulls/authored on the dashboard, /{owner}/{repo}/pulls/{login} in a repo.
+  // A repo filter searches /{owner}/{repo}/pulls, because the {login} route adds author:{login} to the query.
+  const AUTHORED_PATH = /^\/(?:pulls\/authored|([^/]+\/[^/]+\/pulls)\/[^/]+)$/;
+  // The repo's top "Pull requests" tab opens the first filter instead of every open PR.
+  const PULLS_TAB_SELECTOR = 'a[data-tab-item="pull-requests"]';
+  const REPO_PULLS_PATH = /^\/[^/]+\/[^/]+\/pulls$/;
+  const FILTERS = [
+    {
+      id: 'open-not-draft',
+      label: 'Open, not draft',
+      query: 'is:pr author:@me state:open archived:false draft:false',
+      octicon: 'octicon-code-review',
+      icon: '<path d="M1.75 1h12.5c.966 0 1.75.784 1.75 1.75v8.5A1.75 1.75 0 0 1 14.25 13H8.061l-2.574 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25v-8.5C0 1.784.784 1 1.75 1ZM1.5 2.75v8.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-8.5a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25Zm5.28 1.72a.75.75 0 0 1 0 1.06L5.31 7l1.47 1.47a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018l-2-2a.75.75 0 0 1 0-1.06l2-2a.75.75 0 0 1 1.06 0Zm2.44 0a.75.75 0 0 1 1.06 0l2 2a.75.75 0 0 1 0 1.06l-2 2a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L10.69 7 9.22 5.53a.75.75 0 0 1 0-1.06Z"></path>',
+    },
+  ];
   const CACHE_TTL_MS = 60_000;
   const MAX_STACK_PAGES = 5;
   const FETCH_CONCURRENCY = 6;
@@ -343,14 +359,108 @@
     });
   }
 
+  function normalizeQuery(query) {
+    return (query || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function filterUrl(base, filter) {
+    return `${base}?q=${encodeURIComponent(filter.query)}`;
+  }
+
+  function activeFilter(base) {
+    if (location.pathname !== base) return null;
+    const query = normalizeQuery(new URLSearchParams(location.search).get('q'));
+    return FILTERS.find((filter) => filter.query === query) || null;
+  }
+
+  function setNavActive(li, active) {
+    if (active) setAttr(li, 'data-active', 'true');
+    else li.removeAttribute('data-active');
+    setAttr(li.querySelector(NAV_ITEM_SELECTOR), 'aria-current', active ? 'page' : 'false');
+  }
+
+  function buildFilterItem(source, base, filter) {
+    const li = source.cloneNode(true);
+    li.dataset.ghsOwn = '1';
+    li.dataset.ghsFilter = filter.id;
+    li.querySelector('[data-component="ActionList.TrailingVisual"]')?.remove();
+
+    const link = li.querySelector(NAV_ITEM_SELECTOR);
+    const labelId = `ghs-filter-${filter.id}-label`;
+    link.id = `ghs-filter-${filter.id}`;
+    link.href = filterUrl(base, filter);
+    link.title = filter.query;
+    link.setAttribute('aria-labelledby', labelId);
+    link.removeAttribute('data-discover');
+
+    const label = li.querySelector('[data-component="ActionList.Item.Label"]');
+    label.id = labelId;
+    const text = label.firstElementChild || label;
+    text.textContent = filter.label;
+    if (text !== label) text.title = filter.label;
+
+    const icon = li.querySelector('[data-component="ActionList.LeadingVisual"] svg');
+    if (icon) {
+      icon.setAttribute('class', `octicon ${filter.octicon}`);
+      icon.innerHTML = filter.icon;
+    }
+    return li;
+  }
+
+  function decorateSidebar() {
+    const authored = [...document.querySelectorAll(NAV_ITEM_SELECTOR)].find(
+      (link) => !link.closest('[data-ghs-filter]') && AUTHORED_PATH.test(link.getAttribute('href')),
+    );
+    const source = authored?.closest('li');
+    if (!source) return;
+    const href = authored.getAttribute('href');
+    const repoPulls = AUTHORED_PATH.exec(href)[1];
+    const base = repoPulls ? `/${repoPulls}` : href;
+    const active = activeFilter(base);
+    let previous = source;
+    FILTERS.forEach((filter) => {
+      const item =
+        source.parentElement.querySelector(`:scope > li[data-ghs-filter="${filter.id}"]`) ||
+        buildFilterItem(source, base, filter);
+      if (previous.nextElementSibling !== item) previous.after(item);
+      setNavActive(item, filter === active);
+      previous = item;
+    });
+    source.parentElement.querySelectorAll(':scope > li:not([data-ghs-filter])').forEach((li) => {
+      if (active && li.dataset.active) {
+        li.dataset.ghsMuted = '1';
+        setNavActive(li, false);
+      } else if (!active && li.dataset.ghsMuted) {
+        delete li.dataset.ghsMuted;
+        setNavActive(li, location.pathname === li.querySelector(NAV_ITEM_SELECTOR).getAttribute('href'));
+      }
+    });
+  }
+
+  function pointPullsTabAtFilter() {
+    const tab = document.querySelector(PULLS_TAB_SELECTOR);
+    const href = tab?.getAttribute('href');
+    if (href && REPO_PULLS_PATH.test(href)) tab.setAttribute('href', filterUrl(href, FILTERS[0]));
+  }
+
+  function openPullsTabFilter(event) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const tab = event.target.closest?.(PULLS_TAB_SELECTOR);
+    if (!tab?.search) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    location.assign(tab.href);
+  }
+
   function run() {
     scheduled = 0;
-    if (!PULLS_PATH.test(location.pathname)) return;
-    const lists = document.querySelectorAll(LIST_SELECTOR);
-    if (!lists.length) return;
     observer.disconnect();
     try {
-      lists.forEach(decorateList);
+      pointPullsTabAtFilter();
+      if (PULLS_PATH.test(location.pathname)) {
+        decorateSidebar();
+        document.querySelectorAll(LIST_SELECTOR).forEach(decorateList);
+      }
     } catch (err) {
       console.error('[PR Stacks]', err);
     } finally {
@@ -377,6 +487,7 @@
   } catch (err) {
     console.debug('[PR Stacks] storage unavailable', err);
   }
+  window.addEventListener('click', openPullsTabFilter, true);
   observer = new MutationObserver(schedule);
   observe();
   schedule();

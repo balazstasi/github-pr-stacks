@@ -17,6 +17,14 @@ The extension adds nothing GitHub already shows: PR state and the `1/3` stack po
 
 It also works on the **Closed** tab, so merged stacks are recognised too.
 
+## Premade filters
+
+The pull request sidebar, both on a repository's Pull requests page and on the github.com/pulls dashboard, gets extra items under **Authored by me**, styled like GitHub's own:
+
+- **Open, not draft**: your open pull requests that are not drafts (`is:pr author:@me state:open archived:false draft:false`).
+
+The item shows as selected while the search box holds exactly that query. A repository's **Pull requests** tab in the top bar opens this filter too; the **Pull requests** item in the sidebar still lists every open PR. To add another filter, add an entry to `FILTERS` in [`extension/content.js`](extension/content.js).
+
 ## Screenshots
 
 Stacks grouped under a header, each with its own color (dark theme):
